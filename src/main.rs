@@ -198,31 +198,98 @@ fn button_at(x: f64, y: f64) -> Option<&'static str> {
     }
 }
 
-fn run(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
+fn pactl(args: &[&str]) -> Option<String> {
+    let out = Command::new("pactl").env("LC_ALL", "C").args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn change_volume(step: i32) -> Option<f64> {
-    let sign = if step < 0 { '-' } else { '+' };
-    let amount = step.abs();
+fn parent(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit(')').next()?.split_whitespace().nth(1)?.parse().ok()
+}
 
-    let sink = "@DEFAULT_AUDIO_SINK@";
-    if run("wpctl", &["set-volume", "-l", "1.0", sink, &format!("{amount}%{sign}")]).is_some() {
-        return run("wpctl", &["get-volume", sink])?.split_whitespace().nth(1)?.parse().ok();
+fn player_pid(bus: &str) -> Option<u32> {
+    let reply = call(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetConnectionUnixProcessID",
+        Some(&(bus,).to_variant()),
+    )?;
+    let pid: u32 = reply.child_value(0).get()?;
+    if bus.ends_with("plasma-browser-integration") {
+        parent(pid)
+    } else {
+        Some(pid)
     }
-    if let Some(info) = run("pactl", &["get-sink-volume", "@DEFAULT_SINK@"]) {
-        let now: i32 = info.split('%').next()?.split_whitespace().last()?.parse().ok()?;
+}
+
+fn belongs_to(stream: &str, bus: &str, pid: Option<u32>) -> bool {
+    let value = |key: &str| {
+        stream
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix(" = "))
+            .map(|v| v.trim_matches('"').to_lowercase())
+    };
+    let name = bus
+        .trim_start_matches("org.mpris.MediaPlayer2.")
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if ["application.name", "application.process.binary"].iter().any(|k| value(k).is_some_and(|v| v == name)) {
+        return true;
+    }
+    let mut current = value("application.process.id").and_then(|v| v.parse::<u32>().ok());
+    while let (Some(process), Some(target)) = (current, pid) {
+        if process == target {
+            return true;
+        }
+        current = parent(process).filter(|p| *p > 1);
+    }
+    false
+}
+
+fn stream_volume(bus: &str, step: i32) -> Option<f64> {
+    let list = pactl(&["list", "sink-inputs"])?;
+    let pid = player_pid(bus);
+    let mut level = None;
+    for stream in list.split("Sink Input #").skip(1) {
+        if !belongs_to(stream, bus, pid) {
+            continue;
+        }
+        let id = stream.lines().next()?.trim();
+        let now: i32 = stream
+            .lines()
+            .find(|l| l.trim().starts_with("Volume:"))?
+            .split('%')
+            .next()?
+            .split_whitespace()
+            .last()?
+            .parse()
+            .ok()?;
         let new = (now + step).clamp(0, 100);
-        run("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &format!("{new}%")])?;
-        return Some(new as f64 / 100.0);
+        pactl(&["set-sink-input-volume", id, &format!("{new}%")])?;
+        level = Some(new as f64 / 100.0);
     }
-    let relative = format!("output.level={sign}{:.2}", amount as f64 / 100.0);
-    if run("sndioctl", &["-q", &relative]).is_some() {
-        return run("sndioctl", &["-n", "output.level"])?.trim().parse().ok();
-    }
-    run("mixer", &[&format!("vol.volume={sign}{amount}%")]);
-    None
+    level
+}
+
+fn mpris_volume(bus: &str) -> Option<f64> {
+    let reply = call(bus, PATH, "org.freedesktop.DBus.Properties", "GetAll", Some(&(PLAYER,).to_variant()))?;
+    let props: HashMap<String, glib::Variant> = reply.child_value(0).get()?;
+    props.get("Volume")?.get()
+}
+
+fn player_volume(bus: &str, step: i32) -> Option<f64> {
+    let new = (mpris_volume(bus)? + step as f64 / 100.0).clamp(0.0, 1.0);
+    let args = (PLAYER, "Volume", new.to_variant()).to_variant();
+    call(bus, PATH, "org.freedesktop.DBus.Properties", "Set", Some(&args))?;
+    mpris_volume(bus)
+}
+
+fn change_volume(bus: &str, step: i32) -> Option<f64> {
+    stream_volume(bus, step).or_else(|| player_volume(bus, step))
 }
 
 fn angle(x: f64, y: f64) -> f64 {
@@ -330,7 +397,7 @@ fn build(app: &gtk::Application) {
             }
         }
     }));
-    drag.connect_drag_update(glib::clone!(@strong scale, @strong circle, @strong volume, @weak area => move |_, dx, dy| {
+    drag.connect_drag_update(glib::clone!(@strong track, @strong scale, @strong circle, @strong volume, @weak area => move |_, dx, dy| {
         let Some((x, y, last, turned)) = circle.get() else { return };
         let now = angle((x + dx) / scale.get() + CROP.0, (y + dy) / scale.get() + CROP.1);
         let delta = (now - last + 540.0) % 360.0 - 180.0;
@@ -338,7 +405,8 @@ fn build(app: &gtk::Application) {
         let step = total.trunc() as i32;
         circle.set(Some((x, y, now, total - step as f64)));
         if step != 0 {
-            if let Some(level) = change_volume(step) {
+            let bus = track.borrow().bus.clone();
+            if let Some(level) = change_volume(&bus, step) {
                 volume.set(Some((level, Instant::now())));
                 area.queue_draw();
             }
