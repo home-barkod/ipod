@@ -2,11 +2,11 @@
 
 https://github.com/user-attachments/assets/85a87878-b2d9-4776-8324-5f583592a40a
 
-A desktop widget that looks like an iPod. It shows the current song and a progress bar, and its click wheel controls your music player and volume. Written in Rust with GTK 4.
+A desktop widget that looks like an iPod. It shows the current song and a progress bar, and its click wheel controls your music player and that player's volume. Written in Rust with GTK 4.
 
 ## Requirements
 
-A graphical session with D-Bus, and a music player that supports MPRIS. Volume control uses `wpctl`, `pactl`, `sndioctl` or `mixer`.
+A graphical session with D-Bus, and a music player that supports MPRIS. Volume control changes only the music player, using `pactl` or the player's MPRIS volume.
 
 ## Install
 
