@@ -10,7 +10,7 @@ A graphical session with D-Bus, and a music player that supports MPRIS.
 
 ## Install
 
-Download `ipod.zip` to `~/Downloads` and run the command for your system. Then open a new terminal and type `ipod`.
+Download `ipod.zip` to `~/Downloads` and run the command for your system.
 
 Arch, CachyOS, EndeavourOS or Manjaro (leave out `rust` if you use rustup):
 
