@@ -33,7 +33,7 @@ const LIGHT_INK: (f64, f64, f64) = (0.92, 0.94, 0.97);
 const DARK_INK: (f64, f64, f64) = (0.08, 0.09, 0.11);
 
 static SKINS: [Skin; 5] = [
-    Skin { name: "transparent", image: include_bytes!("ipod.png"), crop: (60.0, 67.0, 348.0, 578.0), zoom: 1.0, screen: (90.0, 105.0, 286.0, 213.0), wheel: (233.0, 478.0), outer: 114.0, inner: 38.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
+    Skin { name: "clear", image: include_bytes!("ipod.png"), crop: (60.0, 67.0, 348.0, 578.0), zoom: 1.0, screen: (90.0, 105.0, 286.0, 213.0), wheel: (233.0, 478.0), outer: 114.0, inner: 38.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
     Skin { name: "classic", image: include_bytes!("classic.png"), crop: (0.0, 0.0, 735.0, 1238.0), zoom: 0.467, screen: (60.0, 60.0, 615.0, 468.0), wheel: (366.0, 875.0), outer: 225.0, inner: 82.0, ink: LIGHT_INK, ring_press: (0.0, 0.14), center_press: (1.0, 0.35) },
     Skin { name: "wide", image: include_bytes!("wide.png"), crop: (0.0, 0.0, 735.0, 348.0), zoom: 0.75, screen: (39.0, 42.0, 358.0, 264.0), wheel: (563.0, 172.0), outer: 123.0, inner: 44.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
     Skin { name: "white", image: include_bytes!("white.png"), crop: (0.0, 0.0, 660.0, 312.0), zoom: 0.9, screen: (43.0, 42.0, 303.0, 227.0), wheel: (504.0, 156.0), outer: 111.0, inner: 40.0, ink: DARK_INK, ring_press: (0.0, 0.12), center_press: (0.0, 0.12) },
@@ -167,8 +167,13 @@ fn clock(us: i64) -> String {
     }
 }
 
-fn text(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, align: pango::Alignment) {
+fn line_of(cr: &cairo::Context, s: &str, size: f64, bold: bool) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(cr);
+    let mut options = cairo::FontOptions::new().expect("font options");
+    options.set_hint_metrics(cairo::HintMetrics::Off);
+    options.set_hint_style(cairo::HintStyle::None);
+    pangocairo::functions::context_set_font_options(&layout.context(), Some(&options));
+    layout.context_changed();
     let mut font = pango::FontDescription::from_string("Noto Sans");
     font.set_absolute_size(size * pango::SCALE as f64);
     if bold {
@@ -177,12 +182,23 @@ fn text(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: boo
     layout.set_font_description(Some(&font));
     layout.set_single_paragraph_mode(true);
     layout.set_text(s);
+    layout
+}
+
+fn paint_line(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    cr.new_path();
+    cr.move_to(x, y);
+    pangocairo::functions::layout_path(cr, layout);
+    let _ = cr.fill();
+}
+
+fn text(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, align: pango::Alignment) {
+    let layout = line_of(cr, s, size, bold);
     layout.set_width((w * pango::SCALE as f64) as i32);
     layout.set_ellipsize(pango::EllipsizeMode::End);
     layout.set_alignment(align);
     cr.set_source_rgba(ink.0, ink.1, ink.2, alpha);
-    cr.move_to(x, y);
-    pangocairo::functions::show_layout(cr, &layout);
+    paint_line(cr, &layout, x, y);
 }
 
 fn marquee(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, secs: f64) -> bool {
@@ -190,21 +206,12 @@ fn marquee(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: 
     const PAUSE: f64 = 1.5;
     const GAP: f64 = 45.0;
 
-    let layout = pangocairo::functions::create_layout(cr);
-    let mut font = pango::FontDescription::from_string("Noto Sans");
-    font.set_absolute_size(size * pango::SCALE as f64);
-    if bold {
-        font.set_weight(pango::Weight::Bold);
-    }
-    layout.set_font_description(Some(&font));
-    layout.set_single_paragraph_mode(true);
-    layout.set_text(s);
-    let full = layout.pixel_size().0 as f64;
+    let layout = line_of(cr, s, size, bold);
+    let full = layout.size().0 as f64 / pango::SCALE as f64;
     cr.set_source_rgba(ink.0, ink.1, ink.2, alpha);
 
     if full <= w {
-        cr.move_to(x + (w - full) / 2.0, y);
-        pangocairo::functions::show_layout(cr, &layout);
+        paint_line(cr, &layout, x + (w - full) / 2.0, y);
         return false;
     }
     let distance = full + GAP;
@@ -213,8 +220,7 @@ fn marquee(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: 
     cr.rectangle(x, y - 4.0, w, size * 2.0);
     cr.clip();
     for copy in [0.0, distance] {
-        cr.move_to(x - offset + copy, y);
-        pangocairo::functions::show_layout(cr, &layout);
+        paint_line(cr, &layout, x - offset + copy, y);
     }
     let _ = cr.restore();
     true
@@ -439,7 +445,7 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
         }
         glib::ControlFlow::Continue
     }));
-    glib::timeout_add_local(Duration::from_millis(33), glib::clone!(@weak area, @strong scrolling => @default-return glib::ControlFlow::Break, move || {
+    area.add_tick_callback(glib::clone!(@strong scrolling => move |area, _| {
         if scrolling.get() {
             area.queue_draw();
         }
@@ -550,7 +556,7 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
 }
 
 fn chosen_skin(args: &[String]) -> Option<&'static Skin> {
-    let mut name = "transparent";
+    let mut name = "clear";
     let mut rest = args.iter().filter(|a| *a != "--check" && *a != "-n");
     while let Some(arg) = rest.next() {
         if arg != "-m" {

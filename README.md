@@ -60,7 +60,7 @@ Type "ipod" on your terminal
 
 | Command | Look |
 | --- | --- |
-| `ipod` or `ipod -m transparent` | Transparent, the default |
+| `ipod` or `ipod -m clear` | Transparent, the default |
 | `ipod -m classic` | Silver, upright |
 | `ipod -m wide` | Black, sideways |
 | `ipod -m white` | White, sideways |
