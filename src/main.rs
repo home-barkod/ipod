@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -133,7 +134,7 @@ fn marquee(cr: &cairo::Context, s: &str, size: f64, bold: bool, alpha: f64, x: f
     true
 }
 
-fn draw(cr: &cairo::Context, image: &Pixbuf, t: &Track, secs: f64) -> bool {
+fn draw(cr: &cairo::Context, image: &Pixbuf, t: &Track, secs: f64, volume: Option<f64>) -> bool {
     cr.translate(-CROP.0, -CROP.1);
     cr.set_source_pixbuf(image, 0.0, 0.0);
     let _ = cr.paint();
@@ -142,22 +143,37 @@ fn draw(cr: &cairo::Context, image: &Pixbuf, t: &Track, secs: f64) -> bool {
     let (x, w) = (sx + 18.0, sw - 36.0);
     use pango::Alignment::{Center, Left, Right};
 
+    let bar = sy + 147.0;
+    let line = |done: f64| {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
+        cr.rectangle(x, bar, w, 3.0);
+        let _ = cr.fill();
+        cr.set_source_rgba(0.92, 0.94, 0.97, 1.0);
+        cr.rectangle(x, bar, w * done.clamp(0.0, 1.0), 3.0);
+        let _ = cr.fill();
+    };
+    let show_volume = |level: f64| {
+        line(level);
+        text(cr, "Volume", 12.0, false, 0.6, x, bar + 11.0, w, Left);
+        text(cr, &format!("{:.0}%", level * 100.0), 12.0, false, 0.6, x, bar + 11.0, w, Right);
+    };
+
     if t.bus.is_empty() {
         text(cr, "Nothing playing", 17.0, false, 0.6, x, sy + sh / 2.0 - 12.0, w, Center);
+        if let Some(level) = volume {
+            show_volume(level);
+        }
         return false;
     }
     let title = if t.title.is_empty() { "Unknown title" } else { &t.title };
     let title_moves = marquee(cr, title, 21.0, true, 1.0, x, sy + 57.0, w, secs);
     let artist_moves = marquee(cr, &t.artist, 15.0, false, 0.6, x, sy + 90.0, w, secs);
 
-    let bar = sy + 147.0;
-    let done = if t.length > 0 { (t.position as f64 / t.length as f64).clamp(0.0, 1.0) } else { 0.0 };
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
-    cr.rectangle(x, bar, w, 3.0);
-    let _ = cr.fill();
-    cr.set_source_rgba(0.92, 0.94, 0.97, 1.0);
-    cr.rectangle(x, bar, w * done, 3.0);
-    let _ = cr.fill();
+    if let Some(level) = volume {
+        show_volume(level);
+        return title_moves || artist_moves;
+    }
+    line(if t.length > 0 { t.position as f64 / t.length as f64 } else { 0.0 });
 
     text(cr, &clock(t.position), 12.0, false, 0.6, x, bar + 11.0, w, Left);
     if t.length > 0 {
@@ -180,6 +196,43 @@ fn button_at(x: f64, y: f64) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn run(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn change_volume(step: i32) -> Option<f64> {
+    let sign = if step < 0 { '-' } else { '+' };
+    let amount = step.abs();
+
+    let sink = "@DEFAULT_AUDIO_SINK@";
+    if run("wpctl", &["set-volume", "-l", "1.0", sink, &format!("{amount}%{sign}")]).is_some() {
+        return run("wpctl", &["get-volume", sink])?.split_whitespace().nth(1)?.parse().ok();
+    }
+    if let Some(info) = run("pactl", &["get-sink-volume", "@DEFAULT_SINK@"]) {
+        let now: i32 = info.split('%').next()?.split_whitespace().last()?.parse().ok()?;
+        let new = (now + step).clamp(0, 100);
+        run("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &format!("{new}%")])?;
+        return Some(new as f64 / 100.0);
+    }
+    let relative = format!("output.level={sign}{:.2}", amount as f64 / 100.0);
+    if run("sndioctl", &["-q", &relative]).is_some() {
+        return run("sndioctl", &["-n", "output.level"])?.trim().parse().ok();
+    }
+    run("mixer", &[&format!("vol.volume={sign}{amount}%")]);
+    None
+}
+
+fn angle(x: f64, y: f64) -> f64 {
+    (y - WHEEL.1).atan2(x - WHEEL.0).to_degrees()
+}
+
+fn on_menu(x: f64, y: f64) -> bool {
+    let (dx, dy) = (x - WHEEL.0, y - WHEEL.1);
+    let r = dx.hypot(dy);
+    r > 38.0 && r <= 114.0 && dy < 0.0 && -dy >= dx.abs()
 }
 
 fn scale_file() -> std::path::PathBuf {
@@ -216,10 +269,15 @@ fn build(app: &gtk::Application) {
     set_size(&area, scale.get());
     let started = Rc::new(Cell::new(Instant::now()));
     let scrolling = Rc::new(Cell::new(false));
-    area.set_draw_func(glib::clone!(@strong track, @strong started, @strong scrolling, @strong scale => move |_, cr, _, _| {
+    let volume = Rc::new(Cell::new(None::<(f64, Instant)>));
+    area.set_draw_func(glib::clone!(@strong track, @strong started, @strong scrolling, @strong scale, @strong volume => move |_, cr, _, _| {
         cr.scale(scale.get(), scale.get());
         let secs = started.get().elapsed().as_secs_f64();
-        scrolling.set(draw(cr, &image, &track.borrow(), secs));
+        let level = volume
+            .get()
+            .filter(|(_, at)| at.elapsed() < Duration::from_millis(1500))
+            .map(|(level, _)| level);
+        scrolling.set(draw(cr, &image, &track.borrow(), secs, level));
     }));
     glib::timeout_add_local(Duration::from_millis(33), glib::clone!(@weak area, @strong scrolling => @default-return glib::ControlFlow::Break, move || {
         if scrolling.get() {
@@ -251,9 +309,14 @@ fn build(app: &gtk::Application) {
         area.queue_draw();
     }));
 
-    let click = gtk::GestureClick::new();
-    click.connect_pressed(glib::clone!(@strong track, @strong refresh, @strong scale, @weak window => move |gesture, _, x, y| {
-        if let Some(method) = button_at(x / scale.get() + CROP.0, y / scale.get() + CROP.1) {
+    let circle = Rc::new(Cell::new(None::<(f64, f64, f64, f64)>));
+    let drag = gtk::GestureDrag::new();
+    drag.connect_drag_begin(glib::clone!(@strong track, @strong refresh, @strong scale, @strong circle, @weak window => move |gesture, x, y| {
+        let (ix, iy) = (x / scale.get() + CROP.0, y / scale.get() + CROP.1);
+        circle.set(None);
+        if on_menu(ix, iy) {
+            circle.set(Some((x, y, angle(ix, iy), 0.0)));
+        } else if let Some(method) = button_at(ix, iy) {
             let bus = track.borrow().bus.clone();
             if !bus.is_empty() {
                 call(&bus, PATH, PLAYER, method, None);
@@ -267,7 +330,21 @@ fn build(app: &gtk::Application) {
             }
         }
     }));
-    area.add_controller(click);
+    drag.connect_drag_update(glib::clone!(@strong scale, @strong circle, @strong volume, @weak area => move |_, dx, dy| {
+        let Some((x, y, last, turned)) = circle.get() else { return };
+        let now = angle((x + dx) / scale.get() + CROP.0, (y + dy) / scale.get() + CROP.1);
+        let delta = (now - last + 540.0) % 360.0 - 180.0;
+        let total = turned + delta / 3.6;
+        let step = total.trunc() as i32;
+        circle.set(Some((x, y, now, total - step as f64)));
+        if step != 0 {
+            if let Some(level) = change_volume(step) {
+                volume.set(Some((level, Instant::now())));
+                area.queue_draw();
+            }
+        }
+    }));
+    area.add_controller(drag);
 
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     wheel.connect_scroll(glib::clone!(@strong scale, @weak area => @default-return glib::Propagation::Proceed, move |_, _, dy| {
