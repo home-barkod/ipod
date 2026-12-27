@@ -56,10 +56,23 @@ Windows, macOS and iOS are not supported because their music players do not use 
 
 Type "ipod" on your terminal
 
+## Looks
+
+| Command | Look |
+| --- | --- |
+| `ipod` or `ipod -m transparent` | Transparent, the default |
+| `ipod -m classic` | Silver, upright |
+| `ipod -m wide` | Black, sideways |
+| `ipod -m white` | White, sideways |
+| `ipod -m slim` | Black, tall |
+
+Running `ipod` again replaces the open one. Add `-n` to open another next to it, for example `ipod -n -m slim`.
+
 ## Controls
 
 | Input | Action |
 | --- | --- |
+| MUSIC on `wide` | Same as MENU |
 | Previous, next | Change track |
 | Circle clockwise, starting on MENU | Volume up (one full circle is 100%) |
 | Circle counterclockwise, starting on MENU | Volume down (one full circle is 100%) |

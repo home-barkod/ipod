@@ -8,15 +8,101 @@ use std::{
     time::{Duration, Instant},
 };
 
-const IMAGE: &[u8] = include_bytes!("ipod.png");
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 
-const CROP: (f64, f64, f64, f64) = (60.0, 67.0, 348.0, 578.0);
-const SCREEN: (f64, f64, f64, f64) = (90.0, 105.0, 286.0, 213.0);
-const WHEEL: (f64, f64) = (233.0, 478.0);
 const MIN_SCALE: f64 = 0.5;
 const MAX_SCALE: f64 = 2.0;
+const VIEW: (f64, f64) = (286.0, 213.0);
+
+struct Skin {
+    name: &'static str,
+    image: &'static [u8],
+    crop: (f64, f64, f64, f64),
+    zoom: f64,
+    screen: (f64, f64, f64, f64),
+    wheel: (f64, f64),
+    outer: f64,
+    inner: f64,
+    ink: (f64, f64, f64),
+    ring_press: (f64, f64),
+    center_press: (f64, f64),
+}
+
+const LIGHT_INK: (f64, f64, f64) = (0.92, 0.94, 0.97);
+const DARK_INK: (f64, f64, f64) = (0.08, 0.09, 0.11);
+
+static SKINS: [Skin; 5] = [
+    Skin { name: "transparent", image: include_bytes!("ipod.png"), crop: (60.0, 67.0, 348.0, 578.0), zoom: 1.0, screen: (90.0, 105.0, 286.0, 213.0), wheel: (233.0, 478.0), outer: 114.0, inner: 38.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
+    Skin { name: "classic", image: include_bytes!("classic.png"), crop: (0.0, 0.0, 735.0, 1238.0), zoom: 0.467, screen: (60.0, 60.0, 615.0, 468.0), wheel: (366.0, 875.0), outer: 225.0, inner: 82.0, ink: LIGHT_INK, ring_press: (0.0, 0.14), center_press: (1.0, 0.35) },
+    Skin { name: "wide", image: include_bytes!("wide.png"), crop: (0.0, 0.0, 735.0, 348.0), zoom: 0.75, screen: (39.0, 42.0, 358.0, 264.0), wheel: (563.0, 172.0), outer: 123.0, inner: 44.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
+    Skin { name: "white", image: include_bytes!("white.png"), crop: (0.0, 0.0, 660.0, 312.0), zoom: 0.9, screen: (43.0, 42.0, 303.0, 227.0), wheel: (504.0, 156.0), outer: 111.0, inner: 40.0, ink: DARK_INK, ring_press: (0.0, 0.12), center_press: (0.0, 0.12) },
+    Skin { name: "slim", image: include_bytes!("slim.png"), crop: (0.0, 0.0, 736.0, 1597.0), zoom: 0.388, screen: (40.0, 99.0, 659.0, 551.0), wheel: (368.0, 1071.0), outer: 277.0, inner: 100.0, ink: DARK_INK, ring_press: (1.0, 0.2), center_press: (1.0, 0.25) },
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Menu,
+    Previous,
+    Next,
+    Play,
+    Center,
+}
+
+impl Skin {
+    fn size(&self) -> (f64, f64) {
+        (self.crop.2 * self.zoom, self.crop.3 * self.zoom)
+    }
+
+    fn point(&self, x: f64, y: f64, scale: f64) -> (f64, f64) {
+        let k = scale * self.zoom;
+        (x / k + self.crop.0, y / k + self.crop.1)
+    }
+
+    fn angle(&self, (x, y): (f64, f64)) -> f64 {
+        (y - self.wheel.1).atan2(x - self.wheel.0).to_degrees()
+    }
+
+    fn part(&self, (x, y): (f64, f64)) -> Option<Part> {
+        let (dx, dy) = (x - self.wheel.0, y - self.wheel.1);
+        let r = dx.hypot(dy);
+        if r <= self.inner {
+            Some(Part::Center)
+        } else if r > self.outer {
+            None
+        } else if dx.abs() > dy.abs() {
+            Some(if dx < 0.0 { Part::Previous } else { Part::Next })
+        } else if dy > 0.0 {
+            Some(Part::Play)
+        } else {
+            Some(Part::Menu)
+        }
+    }
+
+    fn highlight(&self, cr: &cairo::Context, part: Part) {
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+        let (cx, cy) = self.wheel;
+        let middle = match part {
+            Part::Next => Some(0.0),
+            Part::Play => Some(FRAC_PI_2),
+            Part::Previous => Some(PI),
+            Part::Menu => Some(-FRAC_PI_2),
+            Part::Center => None,
+        };
+        cr.new_path();
+        let (shade, alpha) = if let Some(a) = middle {
+            cr.arc(cx, cy, self.outer, a - FRAC_PI_4, a + FRAC_PI_4);
+            cr.arc_negative(cx, cy, self.inner, a + FRAC_PI_4, a - FRAC_PI_4);
+            self.ring_press
+        } else {
+            cr.arc(cx, cy, self.inner, 0.0, TAU);
+            self.center_press
+        };
+        cr.close_path();
+        cr.set_source_rgba(shade, shade, shade, alpha);
+        let _ = cr.fill();
+    }
+}
 
 #[derive(Default, Clone)]
 struct Track {
@@ -81,7 +167,7 @@ fn clock(us: i64) -> String {
     }
 }
 
-fn text(cr: &cairo::Context, s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, align: pango::Alignment) {
+fn text(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, align: pango::Alignment) {
     let layout = pangocairo::functions::create_layout(cr);
     let mut font = pango::FontDescription::from_string("Noto Sans");
     font.set_absolute_size(size * pango::SCALE as f64);
@@ -94,12 +180,12 @@ fn text(cr: &cairo::Context, s: &str, size: f64, bold: bool, alpha: f64, x: f64,
     layout.set_width((w * pango::SCALE as f64) as i32);
     layout.set_ellipsize(pango::EllipsizeMode::End);
     layout.set_alignment(align);
-    cr.set_source_rgba(0.92, 0.94, 0.97, alpha);
+    cr.set_source_rgba(ink.0, ink.1, ink.2, alpha);
     cr.move_to(x, y);
     pangocairo::functions::show_layout(cr, &layout);
 }
 
-fn marquee(cr: &cairo::Context, s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, secs: f64) -> bool {
+fn marquee(cr: &cairo::Context, ink: (f64, f64, f64), s: &str, size: f64, bold: bool, alpha: f64, x: f64, y: f64, w: f64, secs: f64) -> bool {
     const SPEED: f64 = 35.0;
     const PAUSE: f64 = 1.5;
     const GAP: f64 = 45.0;
@@ -114,7 +200,7 @@ fn marquee(cr: &cairo::Context, s: &str, size: f64, bold: bool, alpha: f64, x: f
     layout.set_single_paragraph_mode(true);
     layout.set_text(s);
     let full = layout.pixel_size().0 as f64;
-    cr.set_source_rgba(0.92, 0.94, 0.97, alpha);
+    cr.set_source_rgba(ink.0, ink.1, ink.2, alpha);
 
     if full <= w {
         cr.move_to(x + (w - full) / 2.0, y);
@@ -134,40 +220,50 @@ fn marquee(cr: &cairo::Context, s: &str, size: f64, bold: bool, alpha: f64, x: f
     true
 }
 
-fn draw(cr: &cairo::Context, image: &Pixbuf, t: &Track, secs: f64, volume: Option<f64>) -> bool {
-    cr.translate(-CROP.0, -CROP.1);
+fn draw(cr: &cairo::Context, skin: &Skin, image: &Pixbuf, t: &Track, secs: f64, volume: Option<f64>, pressed: Option<Part>) -> bool {
+    cr.scale(skin.zoom, skin.zoom);
+    cr.translate(-skin.crop.0, -skin.crop.1);
     cr.set_source_pixbuf(image, 0.0, 0.0);
     let _ = cr.paint();
+    if let Some(part) = pressed {
+        skin.highlight(cr, part);
+    }
 
-    let (sx, sy, sw, sh) = SCREEN;
-    let (x, w) = (sx + 18.0, sw - 36.0);
+    let (left, top, width, height) = skin.screen;
+    let k = (width / VIEW.0).min(height / VIEW.1);
+    cr.translate(left + (width - VIEW.0 * k) / 2.0, top + (height - VIEW.1 * k) / 2.0);
+    cr.scale(k, k);
+
+    let ink = skin.ink;
+    let (sy, sh) = (0.0, VIEW.1);
+    let (x, w) = (18.0, VIEW.0 - 36.0);
     use pango::Alignment::{Center, Left, Right};
 
     let bar = sy + 147.0;
     let line = |done: f64| {
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
+        cr.set_source_rgba(ink.0, ink.1, ink.2, 0.18);
         cr.rectangle(x, bar, w, 3.0);
         let _ = cr.fill();
-        cr.set_source_rgba(0.92, 0.94, 0.97, 1.0);
+        cr.set_source_rgba(ink.0, ink.1, ink.2, 1.0);
         cr.rectangle(x, bar, w * done.clamp(0.0, 1.0), 3.0);
         let _ = cr.fill();
     };
     let show_volume = |level: f64| {
         line(level);
-        text(cr, "Volume", 12.0, false, 0.6, x, bar + 11.0, w, Left);
-        text(cr, &format!("{:.0}%", level * 100.0), 12.0, false, 0.6, x, bar + 11.0, w, Right);
+        text(cr, ink, "Volume", 12.0, false, 0.6, x, bar + 11.0, w, Left);
+        text(cr, ink, &format!("{:.0}%", level * 100.0), 12.0, false, 0.6, x, bar + 11.0, w, Right);
     };
 
     if t.bus.is_empty() {
-        text(cr, "Nothing playing", 17.0, false, 0.6, x, sy + sh / 2.0 - 12.0, w, Center);
+        text(cr, ink, "Nothing playing", 17.0, false, 0.6, x, sy + sh / 2.0 - 12.0, w, Center);
         if let Some(level) = volume {
             show_volume(level);
         }
         return false;
     }
     let title = if t.title.is_empty() { "Unknown title" } else { &t.title };
-    let title_moves = marquee(cr, title, 21.0, true, 1.0, x, sy + 57.0, w, secs);
-    let artist_moves = marquee(cr, &t.artist, 15.0, false, 0.6, x, sy + 90.0, w, secs);
+    let title_moves = marquee(cr, ink, title, 21.0, true, 1.0, x, sy + 57.0, w, secs);
+    let artist_moves = marquee(cr, ink, &t.artist, 15.0, false, 0.6, x, sy + 90.0, w, secs);
 
     if let Some(level) = volume {
         show_volume(level);
@@ -175,27 +271,11 @@ fn draw(cr: &cairo::Context, image: &Pixbuf, t: &Track, secs: f64, volume: Optio
     }
     line(if t.length > 0 { t.position as f64 / t.length as f64 } else { 0.0 });
 
-    text(cr, &clock(t.position), 12.0, false, 0.6, x, bar + 11.0, w, Left);
+    text(cr, ink, &clock(t.position), 12.0, false, 0.6, x, bar + 11.0, w, Left);
     if t.length > 0 {
-        text(cr, &format!("-{}", clock(t.length - t.position)), 12.0, false, 0.6, x, bar + 11.0, w, Right);
+        text(cr, ink, &format!("-{}", clock(t.length - t.position)), 12.0, false, 0.6, x, bar + 11.0, w, Right);
     }
     title_moves || artist_moves
-}
-
-fn button_at(x: f64, y: f64) -> Option<&'static str> {
-    let (dx, dy) = (x - WHEEL.0, y - WHEEL.1);
-    let r = dx.hypot(dy);
-    if r <= 38.0 {
-        Some("PlayPause")
-    } else if r > 114.0 {
-        None
-    } else if dx.abs() > dy.abs() {
-        Some(if dx < 0.0 { "Previous" } else { "Next" })
-    } else if dy > 0.0 {
-        Some("PlayPause")
-    } else {
-        None
-    }
 }
 
 fn pactl(args: &[&str]) -> Option<String> {
@@ -292,26 +372,17 @@ fn change_volume(bus: &str, step: i32) -> Option<f64> {
     stream_volume(bus, step).or_else(|| player_volume(bus, step))
 }
 
-fn angle(x: f64, y: f64) -> f64 {
-    (y - WHEEL.1).atan2(x - WHEEL.0).to_degrees()
-}
-
-fn on_menu(x: f64, y: f64) -> bool {
-    let (dx, dy) = (x - WHEEL.0, y - WHEEL.1);
-    let r = dx.hypot(dy);
-    r > 38.0 && r <= 114.0 && dy < 0.0 && -dy >= dx.abs()
-}
-
 fn scale_file() -> std::path::PathBuf {
     glib::user_config_dir().join("ipod-scale")
 }
 
-fn set_size(area: &gtk::DrawingArea, scale: f64) {
-    area.set_content_width((CROP.2 * scale).round() as i32);
-    area.set_content_height((CROP.3 * scale).round() as i32);
+fn set_size(area: &gtk::DrawingArea, skin: &Skin, scale: f64) {
+    let (w, h) = skin.size();
+    area.set_content_width((w * scale).round() as i32);
+    area.set_content_height((h * scale).round() as i32);
 }
 
-fn build(app: &gtk::Application) {
+fn build(app: &gtk::Application, skin: &'static Skin) {
     if let Some(window) = app.active_window() {
         window.present();
         return;
@@ -325,7 +396,7 @@ fn build(app: &gtk::Application) {
     );
 
     let loader = gtk::gdk_pixbuf::PixbufLoader::new();
-    loader.write(IMAGE).expect("bad image");
+    loader.write(skin.image).expect("bad image");
     loader.close().expect("bad image");
     let image = loader.pixbuf().expect("bad image");
 
@@ -333,18 +404,40 @@ fn build(app: &gtk::Application) {
     let area = gtk::DrawingArea::new();
     let saved = std::fs::read_to_string(scale_file()).ok().and_then(|v| v.trim().parse::<f64>().ok());
     let scale = Rc::new(Cell::new(saved.unwrap_or(1.0).clamp(MIN_SCALE, MAX_SCALE)));
-    set_size(&area, scale.get());
+    set_size(&area, skin, scale.get());
+    let target = Rc::new(Cell::new(scale.get()));
+    let pressed = Rc::new(Cell::new(None::<(Part, Instant, bool)>));
     let started = Rc::new(Cell::new(Instant::now()));
     let scrolling = Rc::new(Cell::new(false));
     let volume = Rc::new(Cell::new(None::<(f64, Instant)>));
-    area.set_draw_func(glib::clone!(@strong track, @strong started, @strong scrolling, @strong scale, @strong volume => move |_, cr, _, _| {
-        cr.scale(scale.get(), scale.get());
+    area.set_draw_func(glib::clone!(@strong track, @strong started, @strong scrolling, @strong volume, @strong pressed => move |_, cr, width, height| {
+        let (w, h) = skin.size();
+        let fit = (width as f64 / w).min(height as f64 / h);
+        cr.scale(fit, fit);
         let secs = started.get().elapsed().as_secs_f64();
         let level = volume
             .get()
             .filter(|(_, at)| at.elapsed() < Duration::from_millis(1500))
             .map(|(level, _)| level);
-        scrolling.set(draw(cr, &image, &track.borrow(), secs, level));
+        let part = pressed
+            .get()
+            .filter(|(_, at, held)| *held || at.elapsed() < Duration::from_millis(150))
+            .map(|(part, _, _)| part);
+        scrolling.set(draw(cr, skin, &image, &track.borrow(), secs, level, part));
+    }));
+
+    let previous = Cell::new(None::<i64>);
+    area.add_tick_callback(glib::clone!(@strong scale, @strong target => move |area, clock| {
+        let now = clock.frame_time();
+        let elapsed = previous.replace(Some(now)).map_or(0.016, |then| ((now - then) as f64 / 1e6).min(0.05));
+        let gap = target.get() - scale.get();
+        if gap != 0.0 {
+            let next = if gap.abs() < 0.002 { target.get() } else { scale.get() + gap * (1.0 - (-elapsed * 12.0).exp()) };
+            scale.set(next);
+            set_size(area, skin, next);
+            area.queue_draw();
+        }
+        glib::ControlFlow::Continue
     }));
     glib::timeout_add_local(Duration::from_millis(33), glib::clone!(@weak area, @strong scrolling => @default-return glib::ControlFlow::Break, move || {
         if scrolling.get() {
@@ -378,12 +471,21 @@ fn build(app: &gtk::Application) {
 
     let circle = Rc::new(Cell::new(None::<(f64, f64, f64, f64)>));
     let drag = gtk::GestureDrag::new();
-    drag.connect_drag_begin(glib::clone!(@strong track, @strong refresh, @strong scale, @strong circle, @weak window => move |gesture, x, y| {
-        let (ix, iy) = (x / scale.get() + CROP.0, y / scale.get() + CROP.1);
+    drag.connect_drag_begin(glib::clone!(@strong track, @strong refresh, @strong scale, @strong circle, @strong pressed, @weak window, @weak area => move |gesture, x, y| {
+        let spot = skin.point(x, y, scale.get());
         circle.set(None);
-        if on_menu(ix, iy) {
-            circle.set(Some((x, y, angle(ix, iy), 0.0)));
-        } else if let Some(method) = button_at(ix, iy) {
+        if let Some(part) = skin.part(spot) {
+            pressed.set(Some((part, Instant::now(), true)));
+            area.queue_draw();
+            let method = match part {
+                Part::Menu => {
+                    circle.set(Some((x, y, skin.angle(spot), 0.0)));
+                    return;
+                }
+                Part::Previous => "Previous",
+                Part::Next => "Next",
+                Part::Play | Part::Center => "PlayPause",
+            };
             let bus = track.borrow().bus.clone();
             if !bus.is_empty() {
                 call(&bus, PATH, PLAYER, method, None);
@@ -397,9 +499,16 @@ fn build(app: &gtk::Application) {
             }
         }
     }));
+    drag.connect_drag_end(glib::clone!(@strong pressed, @weak area => move |_, _, _| {
+        if let Some((part, at, _)) = pressed.get() {
+            pressed.set(Some((part, at, false)));
+            area.queue_draw();
+            glib::timeout_add_local_once(Duration::from_millis(160), move || area.queue_draw());
+        }
+    }));
     drag.connect_drag_update(glib::clone!(@strong track, @strong scale, @strong circle, @strong volume, @weak area => move |_, dx, dy| {
         let Some((x, y, last, turned)) = circle.get() else { return };
-        let now = angle((x + dx) / scale.get() + CROP.0, (y + dy) / scale.get() + CROP.1);
+        let now = skin.angle(skin.point(x + dx, y + dy, scale.get()));
         let delta = (now - last + 540.0) % 360.0 - 180.0;
         let total = turned + delta / 3.6;
         let step = total.trunc() as i32;
@@ -415,11 +524,9 @@ fn build(app: &gtk::Application) {
     area.add_controller(drag);
 
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-    wheel.connect_scroll(glib::clone!(@strong scale, @weak area => @default-return glib::Propagation::Proceed, move |_, _, dy| {
-        let new = (scale.get() * (1.0 - 0.08 * dy.clamp(-1.0, 1.0))).clamp(MIN_SCALE, MAX_SCALE);
-        scale.set(new);
-        set_size(&area, new);
-        area.queue_draw();
+    wheel.connect_scroll(glib::clone!(@strong target => @default-return glib::Propagation::Proceed, move |_, _, dy| {
+        let new = (target.get() * 1.08_f64.powf(-dy.clamp(-3.0, 3.0))).clamp(MIN_SCALE, MAX_SCALE);
+        target.set(new);
         let _ = std::fs::write(scale_file(), new.to_string());
         glib::Propagation::Stop
     }));
@@ -442,8 +549,32 @@ fn build(app: &gtk::Application) {
     window.present();
 }
 
+fn chosen_skin(args: &[String]) -> Option<&'static Skin> {
+    let mut name = "transparent";
+    let mut rest = args.iter().filter(|a| *a != "--check" && *a != "-n");
+    while let Some(arg) = rest.next() {
+        if arg != "-m" {
+            return None;
+        }
+        name = rest.next()?;
+    }
+    SKINS.iter().find(|s| s.name == name)
+}
+
 fn main() -> glib::ExitCode {
-    let app = gtk::Application::builder().application_id("io.github.ipod").build();
-    app.connect_activate(build);
-    app.run()
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(skin) = chosen_skin(&args) else {
+        let names: Vec<&str> = SKINS.iter().map(|s| s.name).collect();
+        eprintln!("usage: ipod [-n] [-m {}]", names.join("|"));
+        return glib::ExitCode::FAILURE;
+    };
+    if args.iter().any(|a| a == "--check") {
+        return glib::ExitCode::SUCCESS;
+    }
+    let app = gtk::Application::builder()
+        .application_id("io.github.ipod")
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.connect_activate(move |app| build(app, skin));
+    app.run_with_args::<&str>(&[])
 }

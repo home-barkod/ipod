@@ -8,7 +8,16 @@ cargo build --release
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/ipod"
 pkill -x ipod || true
 cp target/release/ipod "$HOME/.local/share/ipod/ipod"
-printf '#!/bin/sh\nnohup "$HOME/.local/share/ipod/ipod" >/dev/null 2>&1 &\n' > "$HOME/.local/bin/ipod"
+cat > "$HOME/.local/bin/ipod" <<'END'
+#!/bin/sh
+bin="$HOME/.local/share/ipod/ipod"
+"$bin" --check "$@" || exit 1
+case " $* " in
+    *" -n "*) ;;
+    *) pkill -f "$bin" ;;
+esac
+nohup "$bin" "$@" >/dev/null 2>&1 &
+END
 chmod +x "$HOME/.local/bin/ipod"
 
 add_line() {
