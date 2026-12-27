@@ -10,43 +10,43 @@ A graphical session with D-Bus, and a music player that supports MPRIS. Volume c
 
 ## Install
 
-Download `ipod.zip` to `~/Downloads` and run the command for your system.
+Run the command for your system. It installs what is needed, clones this repository and builds the app.
 
 Arch, CachyOS, EndeavourOS or Manjaro (leave out `rust` if you use rustup):
 
-    cd ~/Downloads && sudo pacman -S --needed rust gtk4 base-devel unzip && unzip -o ipod.zip && sh ipod/install.sh
+    sudo pacman -S --needed rust gtk4 base-devel git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 Debian 13, Ubuntu 24.04, Mint 22, or newer:
 
-    cd ~/Downloads && sudo apt update && sudo apt install -y cargo libgtk-4-dev build-essential unzip && unzip -o ipod.zip && sh ipod/install.sh
+    sudo apt update && sudo apt install -y cargo libgtk-4-dev build-essential git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 Fedora:
 
-    cd ~/Downloads && sudo dnf install -y cargo gtk4-devel gcc unzip && unzip -o ipod.zip && sh ipod/install.sh
+    sudo dnf install -y cargo gtk4-devel gcc git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 openSUSE:
 
-    cd ~/Downloads && sudo zypper install -y cargo gtk4-devel gcc unzip && unzip -o ipod.zip && sh ipod/install.sh
+    sudo zypper install -y cargo gtk4-devel gcc git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 Void:
 
-    cd ~/Downloads && sudo xbps-install -S cargo gtk4-devel pkg-config base-devel unzip && unzip -o ipod.zip && sh ipod/install.sh
+    sudo xbps-install -S cargo gtk4-devel pkg-config base-devel git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 Alpine:
 
-    cd ~/Downloads && doas apk add cargo gtk4.0-dev build-base unzip && unzip -o ipod.zip && sh ipod/install.sh
+    doas apk add cargo gtk4.0-dev build-base git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 FreeBSD:
 
-    cd ~/Downloads && su root -c 'pkg install -y rust gtk4 pkgconf unzip' && unzip -o ipod.zip && sh ipod/install.sh
+    su root -c 'pkg install -y rust gtk4 pkgconf git' && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 OpenBSD (set up doas first):
 
-    cd ~/Downloads && doas pkg_add rust gtk+4 unzip && unzip -o ipod.zip && sh ipod/install.sh
+    doas pkg_add rust gtk+4 git && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 NetBSD (needs pkgin):
 
-    cd ~/Downloads && su root -c 'pkgin -y install rust gtk4 pkgconf unzip' && unzip -o ipod.zip && sh ipod/install.sh
+    su root -c 'pkgin -y install rust gtk4 pkgconf git' && git clone https://github.com/home-barkod/ipod && sh ipod/install.sh
 
 The build has been tested on Ubuntu 24.04. The commands for other systems are untested.
 
