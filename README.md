@@ -52,6 +52,10 @@ The build has been tested on Ubuntu 24.04. The commands for other systems are un
 
 Windows, macOS and iOS are not supported because their music players do not use MPRIS.
 
+## Usage
+
+Type "ipod" on your terminal
+
 ## Controls
 
 | Input | Action |
