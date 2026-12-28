@@ -13,6 +13,9 @@ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 
 const MIN_SCALE: f64 = 0.5;
 const MAX_SCALE: f64 = 2.0;
+const SEEK_THRESHOLD: f64 = 15.0;
+const SEEK_INTERVAL: Duration = Duration::from_millis(150);
+const SEEK_END_MARGIN: i64 = 1_000_000;
 const VIEW: (f64, f64) = (286.0, 213.0);
 
 struct Skin {
@@ -113,6 +116,70 @@ struct Track {
     playing: bool,
     position: i64,
     length: i64,
+    id: String,
+}
+
+struct Seek {
+    bus: String,
+    id: String,
+    length: i64,
+    target: i64,
+    turned: f64,
+    active: bool,
+    sent: Instant,
+}
+
+impl Seek {
+    fn new(bus: &str) -> Option<Seek> {
+        let now = read_player(bus)?;
+        Some(Seek {
+            bus: now.bus,
+            id: now.id,
+            length: now.length,
+            target: now.position,
+            turned: 0.0,
+            active: false,
+            sent: Instant::now(),
+        })
+    }
+
+    fn turn(&mut self, degrees: f64) {
+        self.turned += degrees;
+        self.active |= self.turned.abs() >= SEEK_THRESHOLD;
+        if self.length > 0 {
+            let moved = (degrees / 360.0 * self.length as f64) as i64;
+            let end = (self.length - SEEK_END_MARGIN).max(0);
+            self.target = (self.target + moved).clamp(0, end);
+        }
+    }
+
+    fn send(&mut self) {
+        self.sent = Instant::now();
+        if self.length <= 0 {
+            return;
+        }
+        let Some(now) = read_player(&self.bus) else { return };
+        if now.id != self.id {
+            return;
+        }
+        match glib::variant::ObjectPath::try_from(self.id.clone()) {
+            Ok(id) => call(&self.bus, PATH, PLAYER, "SetPosition", Some(&(id, self.target).to_variant())),
+            Err(_) => call(&self.bus, PATH, PLAYER, "Seek", Some(&(self.target - now.position,).to_variant())),
+        };
+    }
+}
+
+enum Turn {
+    Volume(f64),
+    Seek(Option<Seek>),
+    Tap(&'static str),
+}
+
+struct Circle {
+    x: f64,
+    y: f64,
+    angle: f64,
+    turn: Turn,
 }
 
 fn call(bus: &str, path: &str, iface: &str, method: &str, args: Option<&glib::Variant>) -> Option<glib::Variant> {
@@ -143,6 +210,7 @@ fn read_player(bus: &str) -> Option<Track> {
         playing: props.get("PlaybackStatus").and_then(|v| v.get::<String>()).as_deref() == Some("Playing"),
         position: number(props.get("Position")),
         length: number(meta.get("mpris:length")),
+        id: meta.get("mpris:trackid").and_then(|v| v.str()).unwrap_or_default().to_string(),
     })
 }
 
@@ -417,7 +485,8 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
     let started = Rc::new(Cell::new(Instant::now()));
     let scrolling = Rc::new(Cell::new(false));
     let volume = Rc::new(Cell::new(None::<(f64, Instant)>));
-    area.set_draw_func(glib::clone!(@strong track, @strong started, @strong scrolling, @strong volume, @strong pressed => move |_, cr, width, height| {
+    let circle = Rc::new(RefCell::new(None::<Circle>));
+    area.set_draw_func(glib::clone!(@strong track, @strong started, @strong scrolling, @strong volume, @strong pressed, @strong circle => move |_, cr, width, height| {
         let (w, h) = skin.size();
         let fit = (width as f64 / w).min(height as f64 / h);
         cr.scale(fit, fit);
@@ -430,7 +499,13 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
             .get()
             .filter(|(_, at, held)| *held || at.elapsed() < Duration::from_millis(150))
             .map(|(part, _, _)| part);
-        scrolling.set(draw(cr, skin, &image, &track.borrow(), secs, level, part));
+        let mut shown = track.borrow().clone();
+        if let Some(Circle { turn: Turn::Seek(Some(seek)), .. }) = circle.borrow().as_ref() {
+            if seek.active && seek.id == shown.id && seek.bus == shown.bus {
+                shown.position = seek.target;
+            }
+        }
+        scrolling.set(draw(cr, skin, &image, &shown, secs, level, part));
     }));
 
     let previous = Cell::new(None::<i64>);
@@ -476,28 +551,41 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
         area.queue_draw();
     }));
 
-    let circle = Rc::new(Cell::new(None::<(f64, f64, f64, f64)>));
+    let press = Rc::new(glib::clone!(@strong track, @strong refresh => move |method: &str| {
+        let bus = track.borrow().bus.clone();
+        if !bus.is_empty() {
+            call(&bus, PATH, PLAYER, method, None);
+            let refresh = refresh.clone();
+            glib::timeout_add_local_once(Duration::from_millis(150), move || refresh());
+        }
+    }));
+
     let drag = gtk::GestureDrag::new();
-    drag.connect_drag_begin(glib::clone!(@strong track, @strong refresh, @strong scale, @strong circle, @strong pressed, @weak window, @weak area => move |gesture, x, y| {
+    drag.connect_drag_begin(glib::clone!(@strong track, @strong scale, @strong circle, @strong volume, @strong pressed, @weak window, @weak area => move |gesture, x, y| {
         let spot = skin.point(x, y, scale.get());
-        circle.set(None);
+        circle.replace(None);
         if let Some(part) = skin.part(spot) {
             pressed.set(Some((part, Instant::now(), true)));
             area.queue_draw();
-            let method = match part {
+            let start = |turn| Circle { x, y, angle: skin.angle(spot), turn };
+            match part {
                 Part::Menu => {
-                    circle.set(Some((x, y, skin.angle(spot), 0.0)));
-                    return;
+                    circle.replace(Some(start(Turn::Volume(0.0))));
                 }
-                Part::Previous => "Previous",
-                Part::Next => "Next",
-                Part::Play | Part::Center => "PlayPause",
-            };
-            let bus = track.borrow().bus.clone();
-            if !bus.is_empty() {
-                call(&bus, PATH, PLAYER, method, None);
-                let refresh = refresh.clone();
-                glib::timeout_add_local_once(Duration::from_millis(150), move || refresh());
+                Part::Play => {
+                    volume.set(None);
+                    let bus = track.borrow().bus.clone();
+                    circle.replace(Some(start(Turn::Seek(Seek::new(&bus)))));
+                }
+                Part::Previous => {
+                    circle.replace(Some(start(Turn::Tap("Previous"))));
+                }
+                Part::Next => {
+                    circle.replace(Some(start(Turn::Tap("Next"))));
+                }
+                Part::Center => {
+                    circle.replace(Some(start(Turn::Tap("PlayPause"))));
+                }
             }
         } else if let (surface, Some(device)) = (window.surface(), gesture.current_event_device()) {
             if let Ok(toplevel) = surface.downcast::<gdk::Toplevel>() {
@@ -506,7 +594,21 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
             }
         }
     }));
-    drag.connect_drag_end(glib::clone!(@strong pressed, @weak area => move |_, _, _| {
+    drag.connect_drag_end(glib::clone!(@strong track, @strong refresh, @strong press, @strong circle, @strong pressed, @weak area => move |_, _, _| {
+        let finished = circle.take();
+        match finished.map(|c| c.turn) {
+            Some(Turn::Seek(Some(mut seek))) if seek.active => {
+                seek.send();
+                if seek.length > 0 && seek.id == track.borrow().id {
+                    track.borrow_mut().position = seek.target;
+                }
+                let refresh = refresh.clone();
+                glib::timeout_add_local_once(Duration::from_millis(150), move || refresh());
+            }
+            Some(Turn::Seek(_)) => press("PlayPause"),
+            Some(Turn::Tap(method)) => press(method),
+            _ => {}
+        }
         if let Some((part, at, _)) = pressed.get() {
             pressed.set(Some((part, at, false)));
             area.queue_draw();
@@ -514,18 +616,34 @@ fn build(app: &gtk::Application, skin: &'static Skin) {
         }
     }));
     drag.connect_drag_update(glib::clone!(@strong track, @strong scale, @strong circle, @strong volume, @weak area => move |_, dx, dy| {
-        let Some((x, y, last, turned)) = circle.get() else { return };
-        let now = skin.angle(skin.point(x + dx, y + dy, scale.get()));
-        let delta = (now - last + 540.0) % 360.0 - 180.0;
-        let total = turned + delta / 3.6;
-        let step = total.trunc() as i32;
-        circle.set(Some((x, y, now, total - step as f64)));
-        if step != 0 {
-            let bus = track.borrow().bus.clone();
-            if let Some(level) = change_volume(&bus, step) {
-                volume.set(Some((level, Instant::now())));
-                area.queue_draw();
+        let mut current = circle.borrow_mut();
+        let Some(circle) = current.as_mut() else { return };
+        let now = skin.angle(skin.point(circle.x + dx, circle.y + dy, scale.get()));
+        let delta = (now - circle.angle + 540.0) % 360.0 - 180.0;
+        circle.angle = now;
+        match &mut circle.turn {
+            Turn::Volume(rest) => {
+                let total = *rest + delta / 3.6;
+                let step = total.trunc() as i32;
+                *rest = total - step as f64;
+                if step != 0 {
+                    let bus = track.borrow().bus.clone();
+                    if let Some(level) = change_volume(&bus, step) {
+                        volume.set(Some((level, Instant::now())));
+                        area.queue_draw();
+                    }
+                }
             }
+            Turn::Seek(Some(seek)) => {
+                seek.turn(delta);
+                if seek.active {
+                    if seek.sent.elapsed() >= SEEK_INTERVAL {
+                        seek.send();
+                    }
+                    area.queue_draw();
+                }
+            }
+            Turn::Seek(None) | Turn::Tap(_) => {}
         }
     }));
     area.add_controller(drag);
