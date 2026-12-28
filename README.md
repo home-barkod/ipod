@@ -65,6 +65,7 @@ Type "ipod" on your terminal
 | `ipod -m wide` | Black, sideways |
 | `ipod -m white` | White, sideways |
 | `ipod -m slim` | Black, tall |
+| `ipod -m bw` | Transparent, black and white |
 
 Running `ipod` again replaces the open one. Add `-n` to open another next to it, for example `ipod -n -m slim`.
 

@@ -32,12 +32,13 @@ struct Skin {
 const LIGHT_INK: (f64, f64, f64) = (0.92, 0.94, 0.97);
 const DARK_INK: (f64, f64, f64) = (0.08, 0.09, 0.11);
 
-static SKINS: [Skin; 5] = [
+static SKINS: [Skin; 6] = [
     Skin { name: "clear", image: include_bytes!("ipod.png"), crop: (60.0, 67.0, 348.0, 578.0), zoom: 1.0, screen: (90.0, 105.0, 286.0, 213.0), wheel: (233.0, 478.0), outer: 114.0, inner: 38.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
     Skin { name: "classic", image: include_bytes!("classic.png"), crop: (0.0, 0.0, 735.0, 1238.0), zoom: 0.467, screen: (60.0, 60.0, 615.0, 468.0), wheel: (366.0, 875.0), outer: 225.0, inner: 82.0, ink: LIGHT_INK, ring_press: (0.0, 0.14), center_press: (1.0, 0.35) },
     Skin { name: "wide", image: include_bytes!("wide.png"), crop: (0.0, 0.0, 735.0, 348.0), zoom: 0.75, screen: (39.0, 42.0, 358.0, 264.0), wheel: (563.0, 172.0), outer: 123.0, inner: 44.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
     Skin { name: "white", image: include_bytes!("white.png"), crop: (0.0, 0.0, 660.0, 312.0), zoom: 0.9, screen: (43.0, 42.0, 303.0, 227.0), wheel: (504.0, 156.0), outer: 111.0, inner: 40.0, ink: DARK_INK, ring_press: (0.0, 0.12), center_press: (0.0, 0.12) },
     Skin { name: "slim", image: include_bytes!("slim.png"), crop: (0.0, 0.0, 736.0, 1597.0), zoom: 0.388, screen: (40.0, 99.0, 659.0, 551.0), wheel: (368.0, 1071.0), outer: 277.0, inner: 100.0, ink: DARK_INK, ring_press: (1.0, 0.2), center_press: (1.0, 0.25) },
+    Skin { name: "bw", image: include_bytes!("bw.png"), crop: (15.0, 6.0, 541.0, 899.0), zoom: 0.643, screen: (62.0, 66.0, 448.0, 332.0), wheel: (285.0, 646.0), outer: 164.0, inner: 59.0, ink: LIGHT_INK, ring_press: (1.0, 0.22), center_press: (1.0, 0.25) },
 ];
 
 #[derive(Clone, Copy, PartialEq)]
