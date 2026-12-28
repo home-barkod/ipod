@@ -1,6 +1,6 @@
 # ipod
 
-https://github.com/user-attachments/assets/85a87878-b2d9-4776-8324-5f583592a40a
+<img width="1353" height="901" alt="resim" src="https://github.com/user-attachments/assets/dc311334-8ac8-4653-88be-b8e1360dacb6" />
 
 A desktop widget that looks like an iPod. It shows the current song and a progress bar, and its click wheel controls your music player and that player's volume. Written in Rust with GTK 4.
 
