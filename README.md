@@ -1,6 +1,6 @@
 # ipod
 
-<img width="893" height="873" alt="resim" src="https://github.com/user-attachments/assets/c3585d4e-e31e-4311-934e-e6c067517f54" />
+<img width="1353" height="901" alt="resim" src="https://github.com/user-attachments/assets/dc311334-8ac8-4653-88be-b8e1360dacb6" />
 
 A desktop widget that looks like an iPod. It shows the current song and a progress bar, and its click wheel controls your music player and that player's volume. Written in Rust with GTK 4.
 
@@ -51,6 +51,10 @@ NetBSD (needs pkgin):
 The build has been tested on Ubuntu 24.04. The commands for other systems are untested.
 
 Windows, macOS and iOS are not supported because their music players do not use MPRIS.
+
+## Usage
+
+Type "ipod" on your terminal
 
 ## Looks
 
